@@ -1,0 +1,216 @@
+name: Build and package
+
+'on':
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: Linux ARM64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - name: Windows x86-64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+          - name: Windows ARM64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - name: macOS Apple silicon
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - name: macOS Intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+    env:
+      CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Install Linux libraries and virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libgl1-mesa-dri libegl1 libgl1 libxkbcommon-x11-0 xvfb xauth
+      - name: Set up Rust
+        run: |
+          rustup toolchain install "stable-$TARGET" --profile minimal --component rustfmt,clippy
+          rustup default "stable-$TARGET"
+      - name: Verify version and release notes
+        run: python scripts/package_release.py --notes
+      - name: Check formatting, lint and test
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --target "$TARGET" --all-targets -- -D warnings
+          cargo test --locked --target "$TARGET"
+      - name: Build the release executable
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Open Waveamp and save a screenshot
+        if: runner.os == 'Linux'
+        run: |
+          timeout 30s xvfb-run -a -s '-screen 0 1280x900x24' env LIBGL_ALWAYS_SOFTWARE=1 \
+            "target/$TARGET/release/waveamp" --screenshot smoke.png
+          python -c "from pathlib import Path; data = Path('smoke.png').read_bytes(); assert data.startswith(b'\x89PNG\r\n\x1a\n') and len(data) > 4096"
+      - name: Package the app
+        run: python scripts/package_release.py --target "$TARGET"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: waveamp-${{ matrix.target }}
+          path: dist/waveamp-*
+          compression-level: 0
+          if-no-files-found: error
+
+  linux-packages:
+    name: Debian, Arch, and Fedora (${{ matrix.platform }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: waveamp-${{ matrix.target }}
+          path: dist
+      - name: Install package tools and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2t64 makepkg pacman-package-manager fakeroot zstd rpm
+      - name: Create and inspect the native packages
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: python scripts/package_linux.py --platform "$PLATFORM"
+      - name: Install the Debian package in a clean Debian container
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" debian:12-slim sh -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends /packages/*.deb
+            waveamp --version
+          '
+      - name: Install the RPM in a clean Fedora container
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" registry.fedoraproject.org/fedora:44 sh -ec '
+            dnf install -y /packages/*.rpm
+            waveamp --version
+          '
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: waveamp-distro-${{ matrix.platform }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+
+  nix:
+    name: Nix (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86_64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Build and export the Nix package
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          store_path="$(nix build .#waveamp --no-write-lock-file --no-link --print-out-paths)"
+          read -r name version <<< "$("$store_path/bin/waveamp" --version)"
+          test "$name" = Waveamp
+          stem="waveamp-$version-nix-$PLATFORM"
+          mkdir -p "dist" "$RUNNER_TEMP/$stem"
+          nix-store --query --requisites "$store_path" > "$RUNNER_TEMP/closure-paths"
+          mapfile -t paths < "$RUNNER_TEMP/closure-paths"
+          nix-store --export "${paths[@]}" > "$RUNNER_TEMP/$stem/waveamp.closure"
+          printf '%s\n' "$store_path" > "$RUNNER_TEMP/$stem/store-path.txt"
+          cp README.md LICENSE "$RUNNER_TEMP/$stem/"
+          tar -C "$RUNNER_TEMP" -cJf "dist/$stem.tar.xz" "$stem"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: waveamp-nix-${{ matrix.platform }}
+          path: dist/*.tar.xz
+          compression-level: 0
+          if-no-files-found: error
+
+  draft:
+    name: Create GitHub release draft
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: [build, linux-packages, nix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: waveamp-*
+          path: dist
+          merge-multiple: true
+      - name: Write checksums
+        run: python scripts/package_release.py --checksums
+      - name: Save the draft and its downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            printf 'A release already exists for %s. The checked downloads are available in this run.\n' "$GITHUB_REF_NAME"
+            exit 0
+          fi
+          python scripts/package_release.py --notes > release-notes.md
+          gh release create "$GITHUB_REF_NAME" dist/waveamp* dist/SHA256SUMS.txt \
+            --verify-tag --draft --prerelease --title "Waveamp $GITHUB_REF_NAME" --notes-file release-notes.md

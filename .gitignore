@@ -1,0 +1,8 @@
+/target/
+/dist/
+/shots/
+**/__pycache__/
+.DS_Store
+Thumbs.db
+.env
+.env.*

@@ -1,0 +1,16 @@
+pkgname=waveamp
+pkgver="${WAVEAMP_VERSION:?}"
+pkgrel=1
+pkgdesc='Desktop music player with a playlist and equalizer'
+arch=('x86_64' 'aarch64')
+url="${WAVEAMP_URL:-}"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'alsa-lib' 'libglvnd' 'libx11' 'libxcursor' 'libxi'
+         'libxrandr' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'wayland')
+optdepends=('xdg-desktop-portal: native file picker'
+            'yt-dlp: optional YouTube Music playback')
+options=('!strip' '!debug' '!lto')
+
+package() {
+    cp -R --preserve=mode,timestamps -- "${WAVEAMP_PAYLOAD:?}/." "$pkgdir/"
+}
