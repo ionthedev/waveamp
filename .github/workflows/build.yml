@@ -113,7 +113,9 @@ jobs:
       - name: Install package tools and libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2t64 makepkg pacman-package-manager fakeroot zstd rpm
+          sudo apt-get install -y libasound2t64 makepkg pacman-package-manager fakeroot libarchive-tools zstd rpm
+          # Initialize pacman's local database before makepkg runs as the runner user.
+          sudo pacman --database --check
       - name: Create and inspect the native packages
         env:
           PLATFORM: ${{ matrix.platform }}
