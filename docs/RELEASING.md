@@ -14,8 +14,9 @@ The workflow tests the Rust code on all six desktop targets, checks screenshots 
 
 ## Prepare the draft
 
-1. Push the tag that matches the version in `Cargo.toml`, such as `v0.1.0`. In GitHub Desktop, create the tag on the commit you want to release and push tags to GitHub.
-2. Wait for **Build and package** to finish. It creates a draft under **Releases** with all fourteen downloads, SHA-256 checksums, and notes from the changelog. You can edit the draft before publishing. The draft is marked as a prerelease.
-3. Confirm that the draft contains all fourteen downloads and that each works on its platform, then choose **Publish release**.
+1. From the repository root, check the intended tag against the Cargo version and changelog with `GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.0.1 python scripts/package_release.py --notes`. Substitute the version you intend to release.
+2. Create the tag on the commit containing the updated manifest, lockfile, and changelog, then push that tag to GitHub. GitHub Desktop can create and push tags.
+3. Wait for **Build and package** to finish. It creates a draft under **Releases** with all fourteen downloads, SHA-256 checksums, and notes from the changelog. You can edit the draft before publishing. The draft is marked as a prerelease.
+4. Confirm that the draft contains all fourteen downloads and that each works on its platform, then choose **Publish release**.
 
 For the next version, update the Cargo manifest and lockfile, add an entry to the changelog, and create a new tag. If a draft already exists for a tag, the workflow leaves it in place. Download the checked archives from the Actions run if you need to update that draft by hand. If a published build needs replacing, attach the correction to a new version so people can identify exactly what they downloaded.

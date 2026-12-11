@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- Correct the release version so the app and installer packages use the same version as the Git tag.
+- Verify the release tag and changelog before starting platform builds.
+
 ## 0.1.0
 
 - Play local music with a playlist, transport controls, balance, and a ten-band equalizer with presets.

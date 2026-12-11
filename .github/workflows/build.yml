@@ -11,8 +11,22 @@ permissions:
   contents: read
 
 jobs:
+  verify-release:
+    name: Verify version and release notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - run: python scripts/package_release.py --notes
+
   build:
     name: ${{ matrix.name }}
+    needs: verify-release
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
@@ -60,8 +74,6 @@ jobs:
         run: |
           rustup toolchain install "stable-$TARGET" --profile minimal --component rustfmt,clippy
           rustup default "stable-$TARGET"
-      - name: Verify version and release notes
-        run: python scripts/package_release.py --notes
       - name: Check formatting, lint and test
         run: |
           cargo fmt --check
@@ -145,6 +157,7 @@ jobs:
 
   nix:
     name: Nix (${{ matrix.platform }})
+    needs: verify-release
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
     strategy:
